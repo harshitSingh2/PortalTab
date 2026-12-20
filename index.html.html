@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PORTALTAB.JS — Cross-Window Physics Handoff</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --grid: #161b26;
+      --surface: rgba(15, 20, 30, 0.86);
+      --border: #2a3446;
+      --ink: #e5edf8;
+      --ink-muted: #8b9bb4;
+      --cyan: #00f0ff;
+      --emerald: #10b981;
+      --purple: #a855f7;
+      --amber: #fbbf24;
+      --danger: #ef4444;
+      --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    canvas#arena {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    /* Compact Top-Left HUD */
+    .hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: calc(100vw - 28px);
+      pointer-events: none;
+    }
+
+    .hud-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .hud-card {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 12px;
+      background: var(--surface);
+      backdrop-filter: blur(8px);
+      border: 1.5px solid var(--border);
+      border-radius: 6px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+    }
+
+    .brand {
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: #ffffff;
+    }
+
+    .brand span {
+      color: var(--cyan);
+    }
+
+    .win-badge {
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #1b2333;
+      border: 1px solid #334155;
+      color: var(--amber);
+      font-weight: 700;
+      font-size: 0.7rem;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      font-weight: 700;
+      font-size: 0.7rem;
+      letter-spacing: 0.04em;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ink-muted);
+    }
+
+    .status-pill.linked {
+      border-color: rgba(0, 240, 255, 0.45);
+      color: var(--cyan);
+      background: rgba(0, 240, 255, 0.08);
+    }
+
+    .status-pill.linked .status-dot {
+      background: var(--emerald);
+      box-shadow: 0 0 8px var(--emerald);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      background: var(--surface);
+      color: var(--ink);
+      border: 1.5px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.08s ease;
+    }
+
+    .btn:hover {
+      border-color: var(--cyan);
+      color: #ffffff;
+    }
+
+    .btn:active {
+      transform: translateY(1px);
+    }
+
+    .btn.primary {
+      background: rgba(0, 240, 255, 0.12);
+      border-color: rgba(0, 240, 255, 0.6);
+      color: var(--cyan);
+    }
+
+    .btn.active {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.65);
+      color: var(--emerald);
+    }
+
+    /* Telemetry Drawer */
+    .telemetry {
+      width: 280px;
+      padding: 10px 12px;
+      background: var(--surface);
+      backdrop-filter: blur(10px);
+      border: 1.5px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      line-height: 1.55;
+      color: var(--ink-muted);
+      pointer-events: auto;
+    }
+
+    .telemetry.hidden {
+      display: none;
+    }
+
+    .telemetry-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .telemetry-row strong {
+      color: var(--ink);
+      font-weight: 700;
+    }
+
+    .telemetry-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 6px 0;
+    }
+
+    /* Subtle Center Hint */
+    .hint {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(15, 20, 30, 0.75);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--ink-muted);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 560px) {
+      .hint {
+        display: none;
+      }
+      .telemetry {
+        width: calc(100vw - 28px);
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="arena"></canvas>
+
+  <header class="hud" aria-label="PortalTab Controls">
+    <div class="hud-row">
+      <div class="hud-card">
+        <div class="brand">PORTALTAB<span>.JS</span></div>
+        <div id="winIdBadge" class="win-badge">WIN-0000</div>
+        <div id="statusPill" class="status-pill" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="statusText">SOLO — Waiting for peer</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-row">
+      <button id="spawnBtn" class="btn primary" type="button">Spawn / Reset Ball</button>
+      <button id="gravityBtn" class="btn" type="button">Gravity: Off</button>
+      <button id="soundBtn" class="btn active" type="button">Sound: On</button>
+      <button id="telemetryBtn" class="btn" type="button">Telemetry</button>
+    </div>
+
+    <aside id="telemetryDrawer" class="telemetry hidden" aria-label="Window and Physics Telemetry">
+      <div class="telemetry-row"><span>Viewport</span><strong id="telViewport">—</strong></div>
+      <div class="telemetry-row"><span>Screen Origin</span><strong id="telScreen">—</strong></div>
+      <div class="telemetry-row"><span>Chrome Offset (X,Y)</span><strong id="telChrome">—</strong></div>
+      <div class="telemetry-divider"></div>
+      <div class="telemetry-row"><span>Active Peers</span><strong id="telPeers">0</strong></div>
+      <div class="telemetry-row"><span>Active Portals</span><strong id="telPortals">None</strong></div>
+      <div class="telemetry-row"><span>Transfers Sent/Recv</span><strong id="telTransfers">0 / 0</strong></div>
+      <div class="telemetry-divider"></div>
+      <div class="telemetry-row"><span>Ball Pos</span><strong id="telBallPos">Outside</strong></div>
+      <div class="telemetry-row"><span>Ball Vel</span><strong id="telBallVel">—</strong></div>
+    </aside>
+  </header>
+
+  <div id="hintBar" class="hint">
+    Open this page in a second window side-by-side · Drag anywhere to slingshot the ball
+  </div>
+
+  <script>
+    'use strict';
+
+    // Generate a short readable window ID with fallback for non-HTTPS contexts
+    function makeId() {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return window.crypto.randomUUID();
+      }
+      return 'id-' + Math.random().toString(16).slice(2) + '-' + Date.now().toString(16);
+    }
+
+    const WINDOW_ID = makeId();
+    const SHORT_ID = 'WIN-' + WINDOW_ID.replace(/-/g, '').slice(0, 4).toUpperCase();
+
+    const CHANNEL_NAME = 'portaltab-sync';
+    const HEARTBEAT_MS = 150;
+    const PEER_TIMEOUT_MS = 1500;
+    const PORTAL_SNAP_PX = 60;
+    const MAX_DT = 0.05;
+    const GRAVITY_ACCEL = 780;
+    const BALL_RADIUS = 20;
+    const TRAIL_LENGTH = 18;
+    const MIN_SPEED = 40;
+    const MAX_SPEED = 1400;
+
+    const canvas = document.getElementById('arena');
+    const ctx = canvas.getContext('2d');
+
+    const el = {
+      winIdBadge: document.getElementById('winIdBadge'),
+      statusPill: document.getElementById('statusPill'),
+      statusText: document.getElementById('statusText'),
+      spawnBtn: document.getElementById('spawnBtn'),
+      gravityBtn: document.getElementById('gravityBtn'),
+      soundBtn: document.getElementById('soundBtn'),
+      telemetryBtn: document.getElementById('telemetryBtn'),
+      telemetryDrawer: document.getElementById('telemetryDrawer'),
+      hintBar: document.getElementById('hintBar'),
+      telViewport: document.getElementById('telViewport'),
+      telScreen: document.getElementById('telScreen'),
+      telChrome: document.getElementById('telChrome'),
+      telPeers: document.getElementById('telPeers'),
+      telPortals: document.getElementById('telPortals'),
+      telTransfers: document.getElementById('telTransfers'),
+      telBallPos: document.getElementById('telBallPos'),
+      telBallVel: document.getElementById('telBallVel')
+    };
+
+    el.winIdBadge.textContent = SHORT_ID;
+
+    let channel = null;
+    try {
+      channel = new BroadcastChannel(CHANNEL_NAME);
+    } catch (err) {
+      channel = null;
+    }
+
+    const peers = new Map(); // id -> bounds
+    let portals = [];        // active neighbor portal descriptors
+    const seenTransfers = new Set(); // idempotency guard for receiver
+
+    let viewW = window.innerWidth;
+    let viewH = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    let gravityOn = false;
+    let soundOn = true;
+    let telemetryOpen = false;
+    let transfersSent = 0;
+    let transfersRecv = 0;
+
+    let ball = null;
+    const particles = [];
+    const ripples = [];
+    let handoffCooldownUntil = 0;
+
+    // Slingshot state
+    const drag = {
+      active: false,
+      startX: 0,
+      startY: 0,
+      currX: 0,
+      currY: 0
+    };
+
+    let rafId = null;
+    let heartbeatTimer = null;
+    let lastTime = 0;
+    let pulsePhase = 0;
+
+    // Lazy Web Audio synth so browsers only unlock audio after user interaction
+    let audioCtx = null;
+    function playTone(freqStart, freqEnd, duration, volume = 0.08, type = 'sine') {
+      if (!soundOn) return;
+      try {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextClass) return;
+          audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freqStart, now);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
+        gain.gain.setValueAtTime(volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + duration);
+      } catch (err) {
+        // silently ignore if blocked by autoplay policy
+      }
+    }
+
+    function resizeCanvas() {
+      viewW = window.innerWidth;
+      viewH = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(viewW * dpr);
+      canvas.height = Math.floor(viewH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      if (ball) {
+        ball.x = Math.min(Math.max(ball.x, ball.radius), Math.max(ball.radius, viewW - ball.radius));
+        ball.y = Math.min(Math.max(ball.y, ball.radius), Math.max(ball.radius, viewH - ball.radius));
+      }
+      broadcastBounds();
+    }
+
+    // Map local viewport box into shared desktop screen space
+    function getWindowBounds(id = WINDOW_ID) {
+      const chromeOffsetX = window.outerWidth - window.innerWidth;
+      const chromeOffsetY = window.outerHeight - window.innerHeight;
+      return {
+        id,
+        shortId: SHORT_ID,
+        x: window.screenX + chromeOffsetX / 2,
+        y: window.screenY + chromeOffsetY,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        chromeOffsetX,
+        chromeOffsetY,
+        timestamp: Date.now()
+      };
+    }
+
+    function broadcastBounds() {
+      if (!channel) return;
+      channel.postMessage({
+        type: 'heartbeat',
+        bounds: getWindowBounds()
+      });
+    }
+
+    function pruneStalePeers() {
+      const now = Date.now();
+      for (const [id, peer] of peers.entries()) {
+        if (now - peer.timestamp > PEER_TIMEOUT_MS) {
+          peers.delete(id);
+        }
+      }
+    }
+
+    // Compute overlapping doorway segments for left, right, top, and bottom neighbors
+    function computePortals() {
+      const me = getWindowBounds();
+      const myLeft = me.x;
+      const myRight = me.x + me.width;
+      const myTop = me.y;
+      const myBottom = me.y + me.height;
+
+      const found = [];
+
+      for (const peer of peers.values()) {
+        const pLeft = peer.x;
+        const pRight = peer.x + peer.width;
+        const pTop = peer.y;
+        const pBottom = peer.y + peer.height;
+
+        // Vertical overlap for horizontal portals
+        const vOverlapTop = Math.max(myTop, pTop);
+        const vOverlapBottom = Math.min(myBottom, pBottom);
+        const vOverlapLen = vOverlapBottom - vOverlapTop;
+
+        if (vOverlapLen > BALL_RADIUS * 2.2) {
+          const rightDist = Math.abs(pLeft - myRight);
+          const leftDist = Math.abs(myLeft - pRight);
+
+          if (rightDist <= PORTAL_SNAP_PX) {
+            found.push({
+              edge: 'right',
+              toId: peer.id,
+              toShortId: peer.shortId || 'PEER',
+              start: vOverlapTop - myTop,
+              end: vOverlapBottom - myTop,
+              color: '#00f0ff',
+              orientation: 'vertical'
+            });
+          } else if (leftDist <= PORTAL_SNAP_PX) {
+            found.push({
+              edge: 'left',
+              toId: peer.id,
+              toShortId: peer.shortId || 'PEER',
+              start: vOverlapTop - myTop,
+              end: vOverlapBottom - myTop,
+              color: '#00f0ff',
+              orientation: 'vertical'
+            });
+          }
+        }
+
+        // Horizontal overlap for vertical portals (bonus)
+        const hOverlapLeft = Math.max(myLeft, pLeft);
+        const hOverlapRight = Math.min(myRight, pRight);
+        const hOverlapLen = hOverlapRight - hOverlapLeft;
+
+        if (hOverlapLen > BALL_RADIUS * 2.2) {
+          const bottomDist = Math.abs(pTop - myBottom);
+          const topDist = Math.abs(myTop - pBottom);
+
+          if (bottomDist <= PORTAL_SNAP_PX) {
+            found.push({
+              edge: 'bottom',
+              toId: peer.id,
+              toShortId: peer.shortId || 'PEER',
+              start: hOverlapLeft - myLeft,
+              end: hOverlapRight - myLeft,
+              color: '#a855f7',
+              orientation: 'horizontal'
+            });
+          } else if (topDist <= PORTAL_SNAP_PX) {
+            found.push({
+              edge: 'top',
+              toId: peer.id,
+              toShortId: peer.shortId || 'PEER',
+              start: hOverlapLeft - myLeft,
+              end: hOverlapRight - myLeft,
+              color: '#a855f7',
+              orientation: 'horizontal'
+            });
+          }
+        }
+      }
+
+      return found;
+    }
+
+    function updateStatusHUD() {
+      const peerCount = peers.size;
+      if (peerCount === 0) {
+        el.statusPill.classList.remove('linked');
+        el.statusText.textContent = 'SOLO — Waiting for peer';
+        el.hintBar.textContent = 'Open this page in a second window side-by-side · Drag anywhere to slingshot';
+        return;
+      }
+
+      el.statusPill.classList.add('linked');
+      if (portals.length === 0) {
+        el.statusText.textContent = `PEER FOUND (${peerCount}) — Move closer`;
+        el.hintBar.textContent = 'Slide the windows closer until an edge lights up as a portal';
+        return;
+      }
+
+      if (portals.length === 1) {
+        el.statusText.textContent = `LINKED · ${portals[0].edge.toUpperCase()}`;
+      } else {
+        el.statusText.textContent = `LINKED · MULTI (${portals.length})`;
+      }
+      el.hintBar.textContent = 'Portal active — slingshot the ball through the glowing edge!';
+    }
+
+    function spawnParticles(x, y, color, count = 14, speedScale = 1) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (60 + Math.random() * 220) * speedScale;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1,
+          decay: 1.8 + Math.random() * 1.4,
+          size: 2 + Math.random() * 3.5,
+          color
+        });
+      }
+    }
+
+    function spawnRipple(x, y, color) {
+      ripples.push({
+        x,
+        y,
+        r: 8,
+        maxR: 90,
+        alpha: 0.9,
+        color
+      });
+    }
+
+    function spawnBall(broadcastReset = true) {
+      const angle = (Math.random() * 0.5 - 0.25) * Math.PI + (Math.random() > 0.5 ? 0 : Math.PI);
+      const speed = 360 + Math.random() * 120;
+      ball = {
+        x: viewW * 0.5,
+        y: viewH * 0.5,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        radius: BALL_RADIUS,
+        hue: 185,
+        trail: [],
+        scaleX: 1,
+        scaleY: 1,
+        inTransit: false
+      };
+      handoffCooldownUntil = 0;
+      spawnRipple(ball.x, ball.y, '#00f0ff');
+      spawnParticles(ball.x, ball.y, '#00f0ff', 12, 0.7);
+      playTone(320, 520, 0.14, 0.06, 'triangle');
+
+      if (broadcastReset && channel) {
+        channel.postMessage({ type: 'ball_reset', fromId: WINDOW_ID });
+      }
+    }
+
+    function handoffBall(portal) {
+      if (!ball || ball.inTransit || !channel) return;
+      ball.inTransit = true; // lock immediately so subsequent frames cannot emit duplicates
+
+      const me = getWindowBounds();
+      const transferId = makeId();
+      const nextHue = (ball.hue + 28) % 360;
+
+      const payload = {
+        type: 'handoff',
+        fromId: WINDOW_ID,
+        toId: portal.toId,
+        edge: portal.edge,
+        screenX: me.x + ball.x,
+        screenY: me.y + ball.y,
+        vx: ball.vx,
+        vy: ball.vy,
+        radius: ball.radius,
+        hue: nextHue,
+        transferId
+      };
+
+      const fxColor = portal.color;
+      spawnParticles(ball.x, ball.y, fxColor, 20, 1.15);
+      spawnRipple(ball.x, ball.y, fxColor);
+      playTone(380, 920, 0.18, 0.08, 'sine');
+
+      channel.postMessage(payload);
+      transfersSent += 1;
+      handoffCooldownUntil = performance.now() + 260;
+      ball = null;
+    }
+
+    function handleHandoff(payload) {
+      if (payload.toId !== WINDOW_ID) return;
+      if (seenTransfers.has(payload.transferId)) return; // idempotency guard
+      seenTransfers.add(payload.transferId);
+      if (seenTransfers.size > 50) {
+        const first = seenTransfers.values().next().value;
+        seenTransfers.delete(first);
+      }
+
+      const me = getWindowBounds();
+      const r = payload.radius || BALL_RADIUS;
+
+      // Convert shared desktop coordinates back to this window's local viewport
+      let localX = payload.screenX - me.x;
+      let localY = payload.screenY - me.y;
+
+      // Offset just inside the entry edge so it doesn't immediately bounce back
+      if (payload.edge === 'right') {
+        localX = r + 6;
+      } else if (payload.edge === 'left') {
+        localX = viewW - r - 6;
+      } else if (payload.edge === 'bottom') {
+        localY = r + 6;
+      } else if (payload.edge === 'top') {
+        localY = viewH - r - 6;
+      }
+
+      localX = Math.min(Math.max(localX, r + 2), Math.max(r + 2, viewW - r - 2));
+      localY = Math.min(Math.max(localY, r + 2), Math.max(r + 2, viewH - r - 2));
+
+      ball = {
+        x: localX,
+        y: localY,
+        vx: payload.vx,
+        vy: payload.vy,
+        radius: r,
+        hue: payload.hue ?? 185,
+        trail: [],
+        scaleX: payload.edge === 'left' || payload.edge === 'right' ? 0.72 : 1.28,
+        scaleY: payload.edge === 'left' || payload.edge === 'right' ? 1.28 : 0.72,
+        inTransit: false
+      };
+
+      handoffCooldownUntil = performance.now() + 180;
+      transfersRecv += 1;
+
+      const fxColor = (payload.edge === 'left' || payload.edge === 'right') ? '#00f0ff' : '#a855f7';
+      spawnParticles(localX, localY, fxColor, 20, 1.15);
+      spawnRipple(localX, localY, fxColor);
+      playTone(620, 280, 0.16, 0.08, 'sine');
+    }
+
+    function findMatchingPortal(edge, posAlongEdge) {
+      return portals.find(
+        (p) => p.edge === edge && posAlongEdge >= p.start - BALL_RADIUS * 0.5 && posAlongEdge <= p.end + BALL_RADIUS * 0.5
+      );
+    }
+
+    function updatePhysics(dt) {
+      pulsePhase += dt * 4;
+      pruneStalePeers();
+      portals = computePortals();
+      updateStatusHUD();
+
+      if (ball && !ball.inTransit) {
+        if (gravityOn) {
+          ball.vy += GRAVITY_ACCEL * dt;
+        }
+
+        ball.x += ball.vx * dt;
+        ball.y += ball.vy * dt;
+
+        // Smooth squash-and-stretch recovery
+        ball.scaleX += (1 - ball.scaleX) * Math.min(1, dt * 14);
+        ball.scaleY += (1 - ball.scaleY) * Math.min(1, dt * 14);
+
+        const canHandoff = performance.now() >= handoffCooldownUntil;
+        const r = ball.radius;
+
+        // Right edge
+        if (ball.x + r >= viewW && ball.vx > 0) {
+          const portal = canHandoff ? findMatchingPortal('right', ball.y) : null;
+          if (portal) {
+            handoffBall(portal);
+            return;
+          }
+          ball.x = viewW - r;
+          ball.vx = -Math.abs(ball.vx) * 0.94;
+          ball.scaleX = 0.72;
+          ball.scaleY = 1.28;
+          spawnParticles(viewW - 2, ball.y, '#38bdf8', 8, 0.65);
+          playTone(210, 120, 0.09, 0.05, 'triangle');
+        }
+        // Left edge
+        else if (ball && ball.x - r <= 0 && ball.vx < 0) {
+          const portal = canHandoff ? findMatchingPortal('left', ball.y) : null;
+          if (portal) {
+            handoffBall(portal);
+            return;
+          }
+          ball.x = r;
+          ball.vx = Math.abs(ball.vx) * 0.94;
+          ball.scaleX = 0.72;
+          ball.scaleY = 1.28;
+          spawnParticles(2, ball.y, '#38bdf8', 8, 0.65);
+          playTone(210, 120, 0.09, 0.05, 'triangle');
+        }
+
+        // Bottom edge
+        if (ball && ball.y + r >= viewH && ball.vy > 0) {
+          const portal = canHandoff ? findMatchingPortal('bottom', ball.x) : null;
+          if (portal) {
+            handoffBall(portal);
+            return;
+          }
+          ball.y = viewH - r;
+          ball.vy = -Math.abs(ball.vy) * (gravityOn ? 0.86 : 0.94);
+          ball.scaleX = 1.28;
+          ball.scaleY = 0.72;
+          spawnParticles(ball.x, viewH - 2, '#38bdf8', 8, 0.65);
+          playTone(190, 110, 0.09, 0.05, 'triangle');
+        }
+        // Top edge
+        else if (ball && ball.y - r <= 0 && ball.vy < 0) {
+          const portal = canHandoff ? findMatchingPortal('top', ball.x) : null;
+          if (portal) {
+            handoffBall(portal);
+            return;
+          }
+          ball.y = r;
+          ball.vy = Math.abs(ball.vy) * 0.94;
+          ball.scaleX = 1.28;
+          ball.scaleY = 0.72;
+          spawnParticles(ball.x, 2, '#38bdf8', 8, 0.65);
+          playTone(190, 110, 0.09, 0.05, 'triangle');
+        }
+
+        if (ball) {
+          ball.trail.push({ x: ball.x, y: ball.y });
+          if (ball.trail.length > TRAIL_LENGTH) {
+            ball.trail.shift();
+          }
+        }
+      }
+
+      // Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.96;
+        p.vy *= 0.96;
+        p.life -= p.decay * dt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+
+      // Ripples
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rip = ripples[i];
+        rip.r += 240 * dt;
+        rip.alpha -= 2.2 * dt;
+        if (rip.alpha <= 0) ripples.splice(i, 1);
+      }
+    }
+
+    function drawBackground() {
+      ctx.fillStyle = '#0b0e14';
+      ctx.fillRect(0, 0, viewW, viewH);
+
+      const step = 36;
+      ctx.strokeStyle = '#161b26';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x <= viewW; x += step) {
+        ctx.moveTo(x + 0.5, 0);
+        ctx.lineTo(x + 0.5, viewH);
+      }
+      for (let y = 0; y <= viewH; y += step) {
+        ctx.moveTo(0, y + 0.5);
+        ctx.lineTo(viewW, y + 0.5);
+      }
+      ctx.stroke();
+    }
+
+    function drawPortals() {
+      const pulse = 0.72 + Math.sin(pulsePhase) * 0.28;
+
+      for (const p of portals) {
+        ctx.save();
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 18 * pulse;
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = 0.85 * pulse;
+
+        if (p.edge === 'right') {
+          ctx.fillRect(viewW - 6, p.start, 6, p.end - p.start);
+          const grad = ctx.createLinearGradient(viewW, 0, viewW - 44, 0);
+          grad.addColorStop(0, 'rgba(0, 240, 255, 0.26)');
+          grad.addColorStop(1, 'rgba(0, 240, 255, 0)');
+          ctx.globalAlpha = pulse;
+          ctx.fillStyle = grad;
+          ctx.fillRect(viewW - 44, p.start, 44, p.end - p.start);
+        } else if (p.edge === 'left') {
+          ctx.fillRect(0, p.start, 6, p.end - p.start);
+          const grad = ctx.createLinearGradient(0, 0, 44, 0);
+          grad.addColorStop(0, 'rgba(0, 240, 255, 0.26)');
+          grad.addColorStop(1, 'rgba(0, 240, 255, 0)');
+          ctx.globalAlpha = pulse;
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, p.start, 44, p.end - p.start);
+        } else if (p.edge === 'bottom') {
+          ctx.fillRect(p.start, viewH - 6, p.end - p.start, 6);
+          const grad = ctx.createLinearGradient(0, viewH, 0, viewH - 44);
+          grad.addColorStop(0, 'rgba(168, 85, 247, 0.26)');
+          grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+          ctx.globalAlpha = pulse;
+          ctx.fillStyle = grad;
+          ctx.fillRect(p.start, viewH - 44, p.end - p.start, 44);
+        } else if (p.edge === 'top') {
+          ctx.fillRect(p.start, 0, p.end - p.start, 6);
+          const grad = ctx.createLinearGradient(0, 0, 0, 44);
+          grad.addColorStop(0, 'rgba(168, 85, 247, 0.26)');
+          grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+          ctx.globalAlpha = pulse;
+          ctx.fillStyle = grad;
+          ctx.fillRect(p.start, 0, p.end - p.start, 44);
+        }
+
+        ctx.restore();
+      }
+    }
+
+    function drawRipplesAndParticles() {
+      for (const rip of ripples) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(rip.x, rip.y, rip.r, 0, Math.PI * 2);
+        ctx.strokeStyle = rip.color;
+        ctx.globalAlpha = Math.max(0, rip.alpha);
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      for (const p of particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawBall() {
+      if (!ball) return;
+
+      const baseColor = `hsl(${ball.hue}, 100%, 58%)`;
+
+      // Glowing comet trail
+      for (let i = 0; i < ball.trail.length; i++) {
+        const pt = ball.trail[i];
+        const ratio = (i + 1) / ball.trail.length;
+        ctx.save();
+        ctx.globalAlpha = ratio * 0.32;
+        ctx.fillStyle = baseColor;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, ball.radius * ratio * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Main orb with squash-and-stretch
+      ctx.save();
+      ctx.translate(ball.x, ball.y);
+      ctx.scale(ball.scaleX, ball.scaleY);
+
+      ctx.shadowColor = baseColor;
+      ctx.shadowBlur = 24;
+      const grad = ctx.createRadialGradient(-6, -6, 3, 0, 0, ball.radius);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.35, `hsl(${ball.hue}, 100%, 66%)`);
+      grad.addColorStop(1, `hsl(${ball.hue}, 95%, 42%)`);
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, ball.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function drawSlingshot() {
+      if (!drag.active) return;
+
+      const dx = drag.startX - drag.currX;
+      const dy = drag.startY - drag.currY;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) return;
+
+      const clampedDist = Math.min(dist, 240);
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const tipX = drag.startX + nx * clampedDist;
+      const tipY = drag.startY + ny * clampedDist;
+
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(drag.startX, drag.startY);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Arrowhead
+      const headLen = 10;
+      const angle = Math.atan2(ny, nx);
+      ctx.fillStyle = '#00f0ff';
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(tipX - headLen * Math.cos(angle - 0.45), tipY - headLen * Math.sin(angle - 0.45));
+      ctx.lineTo(tipX - headLen * Math.cos(angle + 0.45), tipY - headLen * Math.sin(angle + 0.45));
+      ctx.closePath();
+      ctx.fill();
+
+      // Anchor dot
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(drag.startX, drag.startY, 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function updateTelemetry() {
+      if (!telemetryOpen) return;
+      const b = getWindowBounds();
+      el.telViewport.textContent = `${b.width}×${b.height}`;
+      el.telScreen.textContent = `${Math.round(b.x)}, ${Math.round(b.y)}`;
+      el.telChrome.textContent = `${Math.round(b.chromeOffsetX)}, ${Math.round(b.chromeOffsetY)}`;
+      el.telPeers.textContent = String(peers.size);
+      el.telPortals.textContent = portals.length ? portals.map((p) => p.edge.toUpperCase()).join(', ') : 'None';
+      el.telTransfers.textContent = `${transfersSent} / ${transfersRecv}`;
+      if (ball) {
+        el.telBallPos.textContent = `${Math.round(ball.x)}, ${Math.round(ball.y)}`;
+        el.telBallVel.textContent = `${Math.round(ball.vx)}, ${Math.round(ball.vy)}`;
+      } else {
+        el.telBallPos.textContent = 'In neighbor';
+        el.telBallVel.textContent = '—';
+      }
+    }
+
+    function loop(now) {
+      if (!lastTime) lastTime = now;
+      const dt = Math.min((now - lastTime) / 1000, MAX_DT);
+      lastTime = now;
+
+      updatePhysics(dt);
+      drawBackground();
+      drawPortals();
+      drawRipplesAndParticles();
+      drawBall();
+      drawSlingshot();
+      updateTelemetry();
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    function handleMessage(event) {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'heartbeat' && msg.bounds && msg.bounds.id !== WINDOW_ID) {
+        peers.set(msg.bounds.id, { ...msg.bounds, timestamp: Date.now() });
+      } else if (msg.type === 'goodbye' && msg.id) {
+        peers.delete(msg.id);
+      } else if (msg.type === 'handoff') {
+        handleHandoff(msg);
+      } else if (msg.type === 'ball_reset' && msg.fromId !== WINDOW_ID) {
+        ball = null;
+      }
+    }
+
+    function onPointerDown(e) {
+      if (e.target !== canvas) return;
+      drag.active = true;
+      drag.startX = e.clientX;
+      drag.startY = e.clientY;
+      drag.currX = e.clientX;
+      drag.currY = e.clientY;
+    }
+
+    function onPointerMove(e) {
+      if (!drag.active) return;
+      drag.currX = e.clientX;
+      drag.currY = e.clientY;
+    }
+
+    function onPointerUp() {
+      if (!drag.active) return;
+      drag.active = false;
+
+      const dx = drag.startX - drag.currX;
+      const dy = drag.startY - drag.currY;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 10) return;
+
+      const speed = Math.min(MAX_SPEED, Math.max(MIN_SPEED, dist * 5.2));
+      const nx = dx / dist;
+      const ny = dy / dist;
+
+      ball = {
+        x: drag.startX,
+        y: drag.startY,
+        vx: nx * speed,
+        vy: ny * speed,
+        radius: BALL_RADIUS,
+        hue: ball ? ball.hue : 185,
+        trail: [],
+        scaleX: 1,
+        scaleY: 1,
+        inTransit: false
+      };
+      handoffCooldownUntil = 0;
+
+      if (channel) {
+        channel.postMessage({ type: 'ball_reset', fromId: WINDOW_ID });
+      }
+
+      spawnRipple(ball.x, ball.y, '#00f0ff');
+      playTone(260, 560, 0.12, 0.06, 'triangle');
+    }
+
+    function cleanup() {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (heartbeatTimer !== null) clearInterval(heartbeatTimer);
+
+      window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+
+      if (channel) {
+        try {
+          channel.postMessage({ type: 'goodbye', id: WINDOW_ID });
+          channel.close();
+        } catch (err) {}
+      }
+    }
+
+    function init() {
+      resizeCanvas();
+      spawnBall(false);
+
+      if (channel) {
+        channel.addEventListener('message', handleMessage);
+        broadcastBounds();
+        heartbeatTimer = setInterval(broadcastBounds, HEARTBEAT_MS);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      canvas.addEventListener('pointerdown', onPointerDown);
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+      window.addEventListener('beforeunload', cleanup);
+
+      el.spawnBtn.addEventListener('click', () => spawnBall(true));
+
+      el.gravityBtn.addEventListener('click', () => {
+        gravityOn = !gravityOn;
+        el.gravityBtn.textContent = `Gravity: ${gravityOn ? 'On' : 'Off'}`;
+        el.gravityBtn.classList.toggle('active', gravityOn);
+      });
+
+      el.soundBtn.addEventListener('click', () => {
+        soundOn = !soundOn;
+        el.soundBtn.textContent = `Sound: ${soundOn ? 'On' : 'Off'}`;
+        el.soundBtn.classList.toggle('active', soundOn);
+      });
+
+      el.telemetryBtn.addEventListener('click', () => {
+        telemetryOpen = !telemetryOpen;
+        el.telemetryDrawer.classList.toggle('hidden', !telemetryOpen);
+        el.telemetryBtn.classList.toggle('active', telemetryOpen);
+      });
+
+      // Expose core helpers for README inspection and debugging
+      window.getWindowBounds = getWindowBounds;
+      window.computePortals = computePortals;
+      window.handoffBall = handoffBall;
+      window.handleHandoff = handleHandoff;
+      window.spawnBall = spawnBall;
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
