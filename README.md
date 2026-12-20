@@ -11,8 +11,6 @@ Cross-window physics sandbox built in pure vanilla HTML, CSS, and JavaScript usi
 ## Run Locally
 Open `index.html` in two browser windows placed side-by-side (zero frameworks or external physics libraries).
 
-## README Questions
-
 ### 1. Handoff payload & vertical alignment across staggered windows
 On transfer, the sender broadcasts `{ type: 'ball:handoff', transferId, fromId, toId, edge, ball, screenY, timestamp }` where `screenY` is the ball's desktop Y coordinate (`bounds.y + ball.y`). When the receiving window handles `ball:handoff`, it converts `screenY` back into its own viewport space (`localY = screenY - myBounds.y`) and clamps inside its height, lining up the ball even if Window B sits lower than Window A.
 
